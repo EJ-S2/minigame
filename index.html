@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>별 받기</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: #0f1226; color: #e8eaf6; font-family: system-ui, "Malgun Gothic", sans-serif;
+    touch-action: none; user-select: none;
+  }
+  h1 { font-size: 1.4rem; margin-bottom: .5rem; letter-spacing: .05em; }
+  #hud { display: flex; gap: 1.5rem; margin-bottom: .5rem; font-size: 1rem; }
+  canvas { background: linear-gradient(#141a3a, #232b5c); border-radius: 12px; max-width: 95vw; box-shadow: 0 8px 30px #0008; }
+  p.help { margin-top: .6rem; font-size: .85rem; opacity: .7; text-align: center; }
+</style>
+</head>
+<body>
+  <h1>⭐ 별 받기</h1>
+  <div id="hud"><span>점수 <b id="score">0</b></span><span>최고 <b id="best">0</b></span><span>목숨 <b id="lives">♥♥♥</b></span></div>
+  <canvas id="c" width="400" height="560"></canvas>
+  <p class="help">← → 키 또는 마우스·터치로 바구니를 움직이세요.<br>별은 받고, 빨간 폭탄은 피하세요. 스페이스/탭으로 시작</p>
+
+<script>
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+const $score = document.getElementById('score'), $best = document.getElementById('best'), $lives = document.getElementById('lives');
+let best = +localStorage.getItem('starBest') || 0; $best.textContent = best;
+
+let state = 'ready', score, lives, items, basket, spawnT, speed, keys = {}, last = 0, particles = [];
+
+function reset() {
+  score = 0; lives = 3; items = []; particles = []; spawnT = 0; speed = 2;
+  basket = { x: W / 2, w: 80, h: 18 };
+  updateHud();
+}
+function updateHud() {
+  $score.textContent = score;
+  $lives.textContent = '♥'.repeat(Math.max(lives, 0)) || '-';
+}
+function spawn() {
+  const bomb = Math.random() < Math.min(0.15 + score * 0.004, 0.35);
+  const gold = !bomb && Math.random() < 0.1;
+  items.push({ x: 20 + Math.random() * (W - 40), y: -20, r: bomb ? 13 : 12, bomb, gold,
+               vy: speed + Math.random() * 1.5, rot: 0 });
+}
+function burst(x, y, color) {
+  for (let i = 0; i < 12; i++) {
+    const a = Math.random() * Math.PI * 2, s = 1 + Math.random() * 3;
+    particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 30, color });
+  }
+}
+
+function update(dt) {
+  if (keys.ArrowLeft) basket.x -= 7 * dt;
+  if (keys.ArrowRight) basket.x += 7 * dt;
+  basket.x = Math.max(basket.w / 2, Math.min(W - basket.w / 2, basket.x));
+
+  spawnT -= dt;
+  if (spawnT <= 0) { spawn(); spawnT = Math.max(18, 50 - score * 0.6); }
+  speed = 2 + score * 0.04;
+
+  const by = H - 40;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    it.y += it.vy * dt; it.rot += 0.05 * dt;
+    const caught = it.y + it.r >= by && it.y - it.r <= by + basket.h && Math.abs(it.x - basket.x) < basket.w / 2 + it.r * 0.5;
+    if (caught) {
+      items.splice(i, 1);
+      if (it.bomb) { lives--; burst(it.x, it.y, '#ff4d4d'); shake = 10; }
+      else { score += it.gold ? 5 : 1; burst(it.x, it.y, it.gold ? '#ffd54f' : '#fff59d'); }
+      updateHud();
+    } else if (it.y - it.r > H) {
+      items.splice(i, 1);
+      if (!it.bomb) { lives--; updateHud(); }
+    }
+  }
+  particles.forEach(p => { p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt; });
+  particles = particles.filter(p => p.life > 0);
+
+  if (lives <= 0) {
+    state = 'over';
+    if (score > best) { best = score; localStorage.setItem('starBest', best); $best.textContent = best; }
+  }
+}
+
+function star(x, y, r, rot, color) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const rr = i % 2 ? r * 0.45 : r, a = i * Math.PI / 5 - Math.PI / 2;
+    ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+  }
+  ctx.closePath(); ctx.fillStyle = color; ctx.shadowColor = color; ctx.shadowBlur = 12; ctx.fill(); ctx.restore();
+}
+let shake = 0;
+const bgStars = Array.from({ length: 50 }, () => [Math.random() * W, Math.random() * H, Math.random() * 1.5]);
+
+function draw() {
+  ctx.save();
+  if (shake > 0) { ctx.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake); shake *= 0.85; if (shake < .5) shake = 0; }
+  ctx.clearRect(-20, -20, W + 40, H + 40);
+  ctx.fillStyle = '#ffffff55';
+  bgStars.forEach(([x, y, s]) => ctx.fillRect(x, y, s, s));
+
+  if (state !== 'ready') {
+    items.forEach(it => {
+      if (it.bomb) {
+        ctx.beginPath(); ctx.arc(it.x, it.y, it.r, 0, Math.PI * 2);
+        ctx.fillStyle = '#e53935'; ctx.shadowColor = '#e53935'; ctx.shadowBlur = 10; ctx.fill(); ctx.shadowBlur = 0;
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 14px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('✕', it.x, it.y + 1);
+      } else star(it.x, it.y, it.gold ? 15 : it.r, it.rot, it.gold ? '#ffc107' : '#fff59d');
+    });
+    particles.forEach(p => { ctx.globalAlpha = p.life / 30; ctx.fillStyle = p.color; ctx.fillRect(p.x, p.y, 3, 3); });
+    ctx.globalAlpha = 1;
+
+    const bx = basket.x - basket.w / 2, by = H - 40;
+    ctx.fillStyle = '#7e57c2'; ctx.beginPath();
+    ctx.roundRect(bx, by, basket.w, basket.h, 6); ctx.fill();
+    ctx.fillStyle = '#b39ddb'; ctx.fillRect(bx + 4, by + 3, basket.w - 8, 3);
+  }
+
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#fff';
+  if (state === 'ready') {
+    ctx.font = 'bold 28px sans-serif'; ctx.fillText('별 받기', W / 2, H / 2 - 30);
+    ctx.font = '16px sans-serif'; ctx.fillText('스페이스 / 탭으로 시작', W / 2, H / 2 + 10);
+  } else if (state === 'over') {
+    ctx.fillStyle = '#000a'; ctx.fillRect(0, 0, W, H); ctx.fillStyle = '#fff';
+    ctx.font = 'bold 30px sans-serif'; ctx.fillText('게임 오버', W / 2, H / 2 - 40);
+    ctx.font = '18px sans-serif'; ctx.fillText(`점수 ${score}  ·  최고 ${best}`, W / 2, H / 2);
+    ctx.font = '15px sans-serif'; ctx.fillText('스페이스 / 탭으로 다시 시작', W / 2, H / 2 + 36);
+  }
+  ctx.restore();
+}
+
+function loop(t) {
+  const dt = Math.min((t - last) / 16.67, 3); last = t;
+  if (state === 'play') update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+function start() { if (state !== 'play') { reset(); state = 'play'; } }
+
+addEventListener('keydown', e => {
+  keys[e.key] = true;
+  if (e.code === 'Space') { e.preventDefault(); start(); }
+});
+addEventListener('keyup', e => keys[e.key] = false);
+function pointer(e) {
+  const r = cv.getBoundingClientRect();
+  const cx = (e.touches ? e.touches[0].clientX : e.clientX);
+  basket.x = (cx - r.left) * (W / r.width);
+}
+cv.addEventListener('mousemove', pointer);
+cv.addEventListener('touchmove', e => { e.preventDefault(); pointer(e); }, { passive: false });
+cv.addEventListener('pointerdown', e => { start(); pointer(e); });
+
+reset();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
